@@ -28,6 +28,7 @@ jobs:
           target: desktop
           arch: win64_msvc2022_64
           modules: qt5compat
+          aqtsource: git+https://github.com/miurahr/aqtinstall.git@refs/pull/1000/head
           cache: true
       - name: Download upstream Windows dependencies
         shell: pwsh
