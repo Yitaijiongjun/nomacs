@@ -4288,6 +4288,9 @@ Do you want to replace it?</source>
 </context>
 <context>
     <name>nmc::DkExplorer</name>
+    <message><source>Folder expansion</source><translation>文件夹展开方式</translation></message>
+    <message><source>Auto (expand folders with subfolders)</source><translation>自动（仅展开含子文件夹的文件夹）</translation></message>
+    <message><source>Always expand</source><translation>始终展开</translation></message>
     <message>
         <location filename="../src/DkGui/DkWidgets.cpp"/>
         <source>Open Image</source>

@@ -302,7 +302,11 @@ protected:
     DkSortFileProxyModel *mSortModel = nullptr;
 
 private:
+    void syncCurrentPath();
+
     QVector<QAction *> mColumnActions;
+    QString mPendingPath;
+    bool mAutoExpandFolders = true;
     bool mLoadSelected = false;
 };
 

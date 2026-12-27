@@ -1,0 +1,57 @@
+name: Windows build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      NOMACS_DEPENDENCIES: C:/projects/nomacs/3rd-party
+      PKG_CONFIG_PATH: C:/projects/nomacs/3rd-party/lib/pkgconfig
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.11.1'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qt5compat
+          aqtsource: git+https://github.com/miurahr/aqtinstall.git@refs/pull/1000/head
+          cache: true
+      - name: Download upstream Windows dependencies
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force $env:NOMACS_DEPENDENCIES | Out-Null
+          Invoke-WebRequest 'https://github.com/novomesk/downloads/raw/refs/heads/main/nomacs/nomacs-dependencies-2026-12-01.7z' -OutFile dependencies.7z
+          7z x dependencies.7z "-o$env:NOMACS_DEPENDENCIES" -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          'C:\msys64\usr\bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          cmake -S ImageLounge -B build -G 'NMake Makefiles' "-DCMAKE_PREFIX_PATH=$env:Qt6_DIR;$env:NOMACS_DEPENDENCIES" "-DCMAKE_INSTALL_PREFIX=$env:GITHUB_WORKSPACE/installer/nomacs.x64" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON "-DOpenCV_DIR=$env:NOMACS_DEPENDENCIES/lib" -DENABLE_QUAZIP=ON -DENABLE_TESTING=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package portable build
+        run: python scripts/make-portable.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nomacs-windows-portable
+          path: installer/nomacs-portable-win.zip
+          if-no-files-found: error
+          retention-days: 30
