@@ -42,6 +42,8 @@
 
 #include <DkUtils.h>
 #include <QAction>
+#include <QActionGroup>
+#include <QDirIterator>
 #include <QBoxLayout>
 #include <QButtonGroup>
 #include <QColor>
@@ -405,6 +407,10 @@ DkExplorer::DkExplorer(const QString &title, QWidget *parent /* = 0 */, Qt::Wind
     connect(selAction, &QAction::triggered, this, &DkExplorer::openSelected);
 
     connect(mFileTree, &QTreeView::clicked, this, &DkExplorer::fileClicked);
+    connect(mFileModel, &QFileSystemModel::directoryLoaded, this, [this](const QString &) {
+        if (!mPendingPath.isEmpty())
+            syncCurrentPath();
+    });
 
     addAction(selAction);
 
@@ -468,11 +474,38 @@ void DkExplorer::setCurrentPath(const QString &path)
     // we can't see inside zip with QFileSystemModel so select the container
     QString newPath = info.isFromZip() ? info.dirPath() : info.path();
 
-    // expand folder if we're selecting a folder, otherwise its automatic
-    if (info.isDir() && !info.isZipFile())
-        mFileTree->expand(mSortModel->mapFromSource(mFileModel->index(info.path())));
+    mPendingPath = newPath;
+    syncCurrentPath();
+}
 
-    mFileTree->setCurrentIndex(mSortModel->mapFromSource(mFileModel->index(newPath)));
+void DkExplorer::syncCurrentPath()
+{
+    if (mPendingPath.isEmpty())
+        return;
+
+    const QModelIndex source = mFileModel->index(mPendingPath);
+    const QModelIndex target = mSortModel->mapFromSource(source);
+    if (!target.isValid())
+        return; // QFileSystemModel loads directories asynchronously
+
+    // Open only ancestors needed to reveal the selected item.
+    QList<QModelIndex> ancestors;
+    for (QModelIndex parent = target.parent(); parent.isValid(); parent = parent.parent())
+        ancestors.prepend(parent);
+    for (const QModelIndex &parent : ancestors)
+        mFileTree->expand(parent);
+
+    const QFileInfo info = mFileModel->fileInfo(source);
+    if (info.isDir()) {
+        QDirIterator dirs(info.absoluteFilePath(), QDir::Dirs | QDir::NoDotAndDotDot);
+        if (!mAutoExpandFolders || dirs.hasNext())
+            mFileTree->expand(target);
+    }
+    mFileTree->setCurrentIndex(target);
+    mFileTree->scrollTo(target, QAbstractItemView::PositionAtCenter);
+    // Retry on directoryLoaded while the asynchronous model populates its ancestors.
+    if (mFileTree->visualRect(target).isValid())
+        mPendingPath.clear();
 }
 
 void DkExplorer::fileClicked(const QModelIndex &index) const
@@ -508,6 +541,20 @@ void DkExplorer::contextMenuEvent(QContextMenuEvent *event)
 
     cm->addAction(editAction);
     cm->addAction(selAction);
+
+    auto *expandMenu = cm->addMenu(tr("Folder expansion"));
+    auto *expandGroup = new QActionGroup(expandMenu);
+    expandGroup->setExclusive(true);
+    auto *autoAction = expandMenu->addAction(tr("Auto (expand folders with subfolders)"));
+    auto *alwaysAction = expandMenu->addAction(tr("Always expand"));
+    for (auto *action : {autoAction, alwaysAction}) {
+        action->setCheckable(true);
+        expandGroup->addAction(action);
+    }
+    autoAction->setChecked(mAutoExpandFolders);
+    alwaysAction->setChecked(!mAutoExpandFolders);
+    connect(autoAction, &QAction::triggered, this, [this]() { mAutoExpandFolders = true; });
+    connect(alwaysAction, &QAction::triggered, this, [this]() { mAutoExpandFolders = false; });
     cm->addSeparator();
 
     // adjust sizes
@@ -592,6 +639,7 @@ void DkExplorer::writeSettings()
         settings.setValue(headerVal + "Hidden", mFileTree->isColumnHidden(idx));
     }
 
+    settings.setValue("AutoExpandFolders", mAutoExpandFolders);
     settings.setValue("LoadSelected", mLoadSelected);
     settings.setValue("ReadOnly", mFileModel->isReadOnly());
     settings.endGroup();
@@ -613,6 +661,7 @@ void DkExplorer::readSettings()
         mFileTree->setColumnHidden(idx, settings.value(headerVal + "Hidden", showCol).toBool());
     }
 
+    mAutoExpandFolders = settings.value("AutoExpandFolders", mAutoExpandFolders).toBool();
     mLoadSelected = settings.value("LoadSelected", mLoadSelected).toBool();
     mFileModel->setReadOnly(settings.value("ReadOnly", true).toBool());
     settings.endGroup();
